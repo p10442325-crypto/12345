@@ -50,7 +50,7 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
         raise OSError("The Paint.NET double-click workflow is Windows-only.")
 
     try:
-        session = EditSession(archive, validate_as="dds")
+        session = EditSession(archive, validate_as="dds", preserve_alpha=True)
     except Exception as exc:
         _show_message("error", "ZST Editor Bridge - 열기 실패", str(exc))
         return 2
@@ -98,8 +98,9 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
         _show_message(
             "info",
             "ZST Editor Bridge - 저장 완료",
-            "편집한 DDS를 .zst로 다시 압축하고 원본에 반영했습니다.\n\n"
-            f"백업 파일: {result['backup']}",
+            "편집한 DDS를 .zst로 다시 압축하고 원본에 반영했습니다.\n"
+            + ("원본 BC7 알파 채널을 보존했습니다.\n" if result.get("alpha_preservation") else "")
+            + f"\n백업 파일: {result['backup']}",
         )
         return 0
     except Exception as exc:

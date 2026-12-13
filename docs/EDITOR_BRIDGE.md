@@ -8,12 +8,16 @@ For a DDS-based archive, the bridge:
 
 1. Records the source archive SHA-256 and extracts one bounded Zstandard frame.
 2. Checks the basic DDS header before opening an editor.
-3. Opens the temporary .dds using Paint.NET's officially supported paintdotnet:"<path>" protocol.
-4. Displays a confirmation dialog. The user must save in Paint.NET before confirming.
-5. Re-compresses the edited payload into one checksummed, content-sized Zstandard frame.
-6. Verifies a byte-for-byte round trip, checks for concurrent source changes, retains a .bak backup, and atomically replaces the source.
+3. For supported BC7 textures, stores an untouched copy of the original DDS as the alpha-channel source.
+4. Opens the temporary .dds using Paint.NET's officially supported paintdotnet:"<path>" protocol.
+5. Displays a confirmation dialog. The user must save in Paint.NET before confirming.
+6. For supported BC7 textures, decodes the original and edited BC7 blocks, merges edited RGB with original alpha, re-encodes BC7, and verifies the resulting alpha error before continuing.
+7. Re-compresses the edited payload into one checksummed, content-sized Zstandard frame.
+8. Verifies a byte-for-byte round trip, checks for concurrent source changes, retains a .bak backup, and atomically replaces the source.
 
 Paint.NET may already be running. Its protocol opens the requested image in the existing instance. Therefore the bridge deliberately uses an explicit “saved and ready to import?” dialog instead of assuming the short-lived protocol launcher process represents the editor's lifetime. Save the DDS with Ctrl+S before confirming.
+
+BC7 alpha preservation currently supports DX10 BC7_UNORM / BC7_UNORM_SRGB 2D textures with one mip level, one array slice, and dimensions divisible by four. It uses the texture2ddecoder package to decode BC7 and ispc-texcomp to re-encode BC7. If the edited DDS changes dimensions or format, dependencies are missing, or the alpha verification exceeds its error threshold, the commit stops and the original ZST remains untouched. Other DDS formats use the existing workflow without alpha restoration.
 
 Run uninstall_windows.bat to remove the association and restore the previous default when one was recorded. The Python package is left installed so any running session is not interrupted; remove it separately with py -3 -m pip uninstall zst-editor-bridge.
 
@@ -33,7 +37,7 @@ Ordinary Zstandard frames are not random-access editable. Editing decodes to a m
 - The original archive SHA-256 is checked before replacement.
 - The edited payload is round-trip verified before replacement.
 - A .bak copy is retained before replacement.
-- DDS validation checks the magic, base header size, pixel-format header size, and non-zero dimensions. It does not decode BCn blocks or prove that the game accepts a texture.
+- DDS validation checks the magic, base header size, pixel-format header size, and non-zero dimensions. Format-specific BC7 alpha preservation additionally checks DX10 metadata, dimensions, mip count, array size, and encoded block-data size. It does not prove that the game accepts the resulting texture.
 - Non-DDS resources remain opaque binary payloads unless a format-specific validator is added.
 
 ## Windows file association notes

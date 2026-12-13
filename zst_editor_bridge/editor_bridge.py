@@ -33,6 +33,7 @@ class EditSession:
         session_root: Path | None = None,
         max_output_size: int = DEFAULT_MAX_OUTPUT,
         validate_as: str | None = None,
+        preserve_alpha: bool = False,
     ):
         self.archive = Path(archive).expanduser().resolve()
         if not self.archive.is_file():
@@ -47,6 +48,8 @@ class EditSession:
         self.metadata_path = self.directory / "session.json"
         self.max_output_size = max_output_size
         self.validate_as = validate_as
+        self.preserve_alpha = preserve_alpha
+        self.original_alpha_payload: Path | None = None
         self.original_archive_sha256 = sha256_file(self.archive)
         self.created_at = time.time()
         self.closed = False
@@ -55,11 +58,17 @@ class EditSession:
             restored = decompress_to_file(
                 self.archive, self.payload, max_output_size=max_output_size
             )
+            self.original_payload_sha256 = restored["sha256"]
+            if self.preserve_alpha and self.validate_as == "dds":
+                from .dds_alpha import inspect_bc7_dds
+
+                if inspect_bc7_dds(self.payload) is not None:
+                    self.original_alpha_payload = self.directory / "original_alpha_source.dds"
+                    shutil.copy2(self.payload, self.original_alpha_payload)
+            self._write_metadata("EXTRACTED")
         except Exception:
             shutil.rmtree(self.directory, ignore_errors=True)
             raise
-        self.original_payload_sha256 = restored["sha256"]
-        self._write_metadata("EXTRACTED")
 
     def _write_metadata(self, state: str) -> None:
         data = {
@@ -69,6 +78,8 @@ class EditSession:
             "payload": str(self.payload),
             "original_archive_sha256": self.original_archive_sha256,
             "original_payload_sha256": self.original_payload_sha256,
+            "preserve_alpha": self.preserve_alpha,
+            "has_original_alpha_source": self.original_alpha_payload is not None,
             "created_at": self.created_at,
             "updated_at": time.time(),
         }
@@ -102,6 +113,13 @@ class EditSession:
         """Recompress, round-trip verify, conflict-check, then atomically replace."""
         if self.closed:
             raise RuntimeError("Edit session is already closed")
+        alpha_preservation = None
+        if self.original_alpha_payload is not None:
+            from .dds_alpha import restore_original_bc7_alpha
+
+            alpha_preservation = restore_original_bc7_alpha(
+                self.original_alpha_payload, self.payload
+            )
         details = self.validate()
         current_archive_hash = sha256_file(self.archive)
         if current_archive_hash != self.original_archive_sha256:
@@ -139,6 +157,7 @@ class EditSession:
                 "archive": str(self.archive),
                 "backup": str(backup_path) if backup else None,
                 "payload": details,
+                "alpha_preservation": alpha_preservation,
                 "archive_sha256": sha256_file(self.archive),
             }
         finally:

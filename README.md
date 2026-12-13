@@ -50,7 +50,7 @@ For non-DDS resources, use --type binary; this checks the Zstandard stream and r
 - Zstandard checksum is verified when present; new frames are written with checksum and content size.
 - The source archive's SHA-256 is checked again before commit to prevent overwriting concurrent changes.
 - The edited payload is re-compressed to a sibling temporary file, decompressed and SHA-256 verified, then atomically replaced.
-- A \`.bak\` copy is retained before replacement.
+- A verified backup named `<original filename>.bak` (or `.bak.1`, `.bak.2`, etc.) is written beside the source before replacement. The original ZST is not replaced unless the backup exists and its SHA-256 matches the original.
 - Commit is explicit; opening Paint.NET never silently commits.
 - Temporary decoded DDS data and the original BC7 alpha source are kept under the current user's local application data folder for the edit session.
 

@@ -1,48 +1,43 @@
 # Editor Bridge design
 
+## Paint.NET double-click integration
+
+On Windows, install the package with install_windows.bat. The installer registers a per-user .zst open command that invokes this package through pythonw.exe, avoiding a console window for normal Explorer double-clicks.
+
+For a DDS-based archive, the bridge:
+
+1. Records the source archive SHA-256 and extracts one bounded Zstandard frame.
+2. Checks the basic DDS header before opening an editor.
+3. Opens the temporary .dds using Paint.NET's officially supported paintdotnet:"<path>" protocol.
+4. Displays a confirmation dialog. The user must save in Paint.NET before confirming.
+5. Re-compresses the edited payload into one checksummed, content-sized Zstandard frame.
+6. Verifies a byte-for-byte round trip, checks for concurrent source changes, retains a .bak backup, and atomically replaces the source.
+
+Paint.NET may already be running. Its protocol opens the requested image in the existing instance. Therefore the bridge deliberately uses an explicit “saved and ready to import?” dialog instead of assuming the short-lived protocol launcher process represents the editor's lifetime. Save the DDS with Ctrl+S before confirming.
+
+Run uninstall_windows.bat to remove the association and restore the previous default when one was recorded. The Python package is left installed so any running session is not interrupted; remove it separately with py -3 -m pip uninstall zst-editor-bridge.
+
+## Other editors / CLI
+
+The generic edit command still supports editors launched with a normal executable path and an argument template containing {file}. The caller waits for that editor process and then explicitly chooses whether to commit.
+
 ## Scope and non-goal
 
-Ordinary Zstandard frames are not random-access editable. Changing bytes in a compressed frame generally requires decoding and re-encoding the frame. This bridge hides that work from the user; it does not promise zero temporary files.
+Ordinary Zstandard frames are not random-access editable. Editing decodes to a managed temporary file and recompresses on import; it does not edit compressed bytes in place.
 
-## Data flow
+## Safety model
 
-1. Resolve the source `.zst` archive and record its SHA-256.
-2. Decode one bounded Zstandard frame into a per-session temporary directory.
-3. Launch the editor with the temporary payload path.
-4. Wait for the editor process to exit (CLI MVP) and ask for explicit commit.
-5. Validate the payload (basic DDS header validation when selected).
-6. Compress to a sibling staging file with checksum and content size.
-7. Decode the staged archive and compare SHA-256 and byte count with the edited payload.
-8. Re-check the original archive hash; if it changed, abort.
-9. Copy a `.bak` backup and atomically replace the original archive.
-10. Remove temporary session data unless the user asked to retain it.
+- One Zstandard frame only; trailing bytes / concatenated frames are rejected.
+- Decompressed size is capped (default 512 MiB).
+- New frames are written with checksum and content size.
+- The original archive SHA-256 is checked before replacement.
+- The edited payload is round-trip verified before replacement.
+- A .bak copy is retained before replacement.
+- DDS validation checks the magic, base header size, pixel-format header size, and non-zero dimensions. It does not decode BCn blocks or prove that the game accepts a texture.
+- Non-DDS resources remain opaque binary payloads unless a format-specific validator is added.
 
-## Why temporary files
+## Windows file association notes
 
-Most desktop editors expect a normal filesystem path and may use memory mapping, sidecar files, or save-by-rename behavior. A temporary working file is the broadest-compatible MVP. The source Mods directory remains compressed; only the managed session directory contains the decoded payload.
+The registry entries are written under HKEY_CURRENT_USER only and do not require administrator rights. The previous .zst default is saved and restored by the uninstall command when available. Windows protected default-app settings can still display an Open with prompt; select the bridge when asked.
 
-## Runtime compatibility
-
-The initial implementation deliberately emits a single Zstandard frame with:
-- checksum enabled
-- content size enabled
-- compression level 19 by default
-
-The bridge rejects incomplete frames and trailing bytes / concatenated frames. The default decompressed payload limit is 512 MiB. Keep these constraints aligned with the consumer runtime. Do not introduce chunked or multi-frame output until the runtime loader explicitly supports it.
-
-## Format validation
-
-DDS validation checks the magic, base header size, pixel-format header size, and non-zero dimensions. It does not decode BCn blocks or prove that the texture is accepted by the game. BUF/IB/VB are treated as opaque binary payloads; round-trip integrity does not imply semantic validity.
-
-## Integrating with a Tkinter application
-
-- Add an "Open with external editor" action to the selected resource context menu.
-- Add per-extension editor profiles (executable plus argument template).
-- Keep an `EditSession` object alive for each active session.
-- Do not commit on editor launch or on file-change notification alone. Offer an explicit "Import changes" action.
-- Show source conflict, validation, backup, and commit status in the UI.
-- Clean up abandoned sessions on next startup only after checking their metadata and age; never delete a session currently in use.
-
-## Future virtual filesystem
-
-A Dokan/WinFsp mount could expose decoded virtual files and translate write/rename/close operations back into ZST commits. This is a separate phase: applications may use memory mapping, temp-file saves, file locks, or atomic renames. The filesystem layer must implement those semantics before it can claim broad editor compatibility.
+The .zst extension is shared by many kinds of Zstandard data. The Paint.NET workflow therefore validates the decompressed payload as DDS before launching Paint.NET. A non-DDS archive is rejected and left untouched.

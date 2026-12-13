@@ -14,8 +14,11 @@ DXGI_FORMAT_BC7_UNORM = 98
 DXGI_FORMAT_BC7_UNORM_SRGB = 99
 D3D10_RESOURCE_DIMENSION_TEXTURE2D = 3
 MAX_BC7_PIXELS = 16 * 1024 * 1024
-MAX_ALPHA_MEAN_ERROR = 2.0
-MAX_ALPHA_PIXEL_ERROR = 24
+# BC7 is a lossy block format. A very small number of edge texels can differ
+# more than 24 levels even with the alpha-aware slow profile. Keep a strict
+# image-wide mean bound while allowing sparse per-texel quantization outliers.
+MAX_ALPHA_MEAN_ERROR = 0.5
+MAX_ALPHA_PIXEL_ERROR = 40
 
 
 class DdsAlphaPreservationError(ValueError):
@@ -207,7 +210,7 @@ def restore_original_bc7_alpha(
     if mean_error > MAX_ALPHA_MEAN_ERROR or max_error > MAX_ALPHA_PIXEL_ERROR:
         raise DdsAlphaPreservationError(
             "BC7 encoder could not preserve the source alpha closely enough "
-            f"(mean error {mean_error:.2f}, max error {max_error}); "
+            f"(mean error {mean_error:.4f}, max error {max_error}); "
             "the original ZST was not changed."
         )
 
@@ -224,5 +227,7 @@ def restore_original_bc7_alpha(
         "height": height,
         "mean_alpha_error": round(mean_error, 4),
         "max_alpha_error": max_error,
+        "alpha_mean_error_limit": MAX_ALPHA_MEAN_ERROR,
+        "alpha_max_error_limit": MAX_ALPHA_PIXEL_ERROR,
         "alpha_preserved": True,
     }

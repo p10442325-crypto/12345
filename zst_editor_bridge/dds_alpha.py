@@ -200,7 +200,7 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
     staged_path = edited_path.with_name(edited_path.name + ".alpha.tmp")
     try:
         staged_path.write_bytes(
-            edited_bytes[:edited_info.data_offset] + bytes(new_blocks)
+            original_bytes[:original_info.data_offset] + bytes(new_blocks)
         )
         os.replace(staged_path, edited_path)
     finally:

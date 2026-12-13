@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import os
 import struct
+from collections.abc import Callable
 
 DDS_MAGIC = b"DDS "
 DDS_HEADER_SIZE = 128
@@ -98,13 +99,22 @@ def inspect_bc7_dds(path: Path) -> Bc7DdsInfo | None:
     )
 
 
-def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
+def restore_original_bc7_alpha(
+    original_path: Path,
+    edited_path: Path,
+    *,
+    progress_callback: Callable[[str], None] | None = None,
+) -> dict:
     """Keep edited RGB, restore original BC7 alpha, and safely re-encode BC7.
 
     The original and edited DDS must both be single-mip DX10 BC7 2D textures
     with identical dimensions and DXGI formats. The edited DDS is replaced only
     after an encode/decode alpha-quality check passes.
     """
+    def report(message: str) -> None:
+        if progress_callback is not None:
+            progress_callback(message)
+
     original_path = Path(original_path)
     edited_path = Path(edited_path)
     original_info = inspect_bc7_dds(original_path)
@@ -136,6 +146,7 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
     original_blocks = original_bytes[original_info.data_offset:]
     edited_blocks = edited_bytes[edited_info.data_offset:]
 
+    report("원본과 수정본 BC7 텍스처 해독 중...")
     try:
         original_bgra = texture2ddecoder.decode_bc7(original_blocks, width, height)
         edited_bgra = texture2ddecoder.decode_bc7(edited_blocks, width, height)
@@ -159,6 +170,7 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
         del source_image, edited_image, original_bytes, edited_bytes
         del original_blocks, edited_blocks, original_bgra, edited_bgra
 
+        report("수정한 RGB와 원본 알파를 결합해 BC7로 재압축 중...")
         surface = ispc_texcomp.RGBASurface(
             rgba_pixels, width, height, width * 4
         )
@@ -173,6 +185,7 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
             "BC7 encoder returned an unexpected block-data size"
         )
 
+    report("재압축된 BC7 알파 채널 검증 중...")
     try:
         verified_bgra = texture2ddecoder.decode_bc7(new_blocks, width, height)
         verified_image = Image.frombytes(

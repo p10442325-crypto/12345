@@ -1,26 +1,43 @@
 # ZST Editor Bridge
 
-A small Windows-friendly bridge for editing resources stored as single-frame Zstandard files without manually extracting/repacking them.
+A Windows-friendly bridge for editing resources stored as single-frame Zstandard files without manually extracting and repacking them.
 
-## Status
+## Paint.NET double-click workflow (Windows)
 
-This repository contains the first standalone implementation of the **temporary-file editor bridge**. It does not modify a ZST file in-place (that is not generally possible with ordinary Zstandard frames). It extracts to a managed temporary session, launches the configured editor, and only replaces the original ZST after explicit commit and validation.
+The recommended workflow for DDS textures is now supported:
 
-## Requirements
+1. Install Python 3.10 or newer.
+2. Keep Paint.NET installed. It supports DDS files and its official paintdotnet: protocol is used to open the extracted DDS.
+3. Extract this repository to a folder.
+4. Double-click **install_windows.bat**.
+5. Double-click a DDS archive such as **Diffuse.dds.zst** in Explorer.
+6. Edit in Paint.NET, press Ctrl+S, and finish/close the DDS document.
+7. Confirm the commit dialog. The bridge recompresses the DDS and updates the original ZST.
 
-- Python 3.10+
-- `pip install -r requirements.txt`
+The installer registers the .zst file association for the current Windows user only. It remembers the previous default association so that **uninstall_windows.bat** can restore it when possible. Windows may still show an “Open with” confirmation; choose ZST Editor Bridge / Python and allow it to open the file.
 
-## Quick start
+Only .zst files whose decompressed payload is a valid basic DDS file are accepted by the Paint.NET double-click workflow. Other ZST resources are not modified by that workflow.
 
-```powershell
-python -m zst_editor_bridge.cli inspect path\to\Diffuse.dds.zst
-python -m zst_editor_bridge.cli edit path\to\Diffuse.dds.zst --editor "C:\Tools\DdsEditor.exe" --args "{file}"
-```
+## Manual command-line use
 
-The editor receives a temporary `.dds` file. Save it in the editor, return to the CLI, and choose whether to commit. The original archive is not changed merely by opening the editor.
+Install dependencies:
 
-For non-DDS resources, use `--no-dds-validation`; this checks the Zstandard stream and round-trip integrity but cannot establish that arbitrary BUF/IB/VB data is semantically valid.
+    python -m pip install -r requirements.txt
+    python -m pip install .
+
+Inspect an archive:
+
+    python -m zst_editor_bridge.cli inspect "C:\Mods\Diffuse.dds.zst"
+
+Open a DDS archive in Paint.NET:
+
+    python -m zst_editor_bridge.cli open "C:\Mods\Diffuse.dds.zst"
+
+Open with another editor:
+
+    python -m zst_editor_bridge.cli edit "C:\Mods\Diffuse.dds.zst" --editor "C:\Tools\DdsEditor.exe" --args "{file}"
+
+For non-DDS resources, use --type binary; this checks the Zstandard stream and round-trip integrity but cannot establish that arbitrary BUF/IB/VB data is semantically valid.
 
 ## Safety model
 
@@ -29,7 +46,8 @@ For non-DDS resources, use `--no-dds-validation`; this checks the Zstandard stre
 - Zstandard checksum is verified when present; new frames are written with checksum and content size.
 - The source archive's SHA-256 is checked again before commit to prevent overwriting concurrent changes.
 - The edited payload is re-compressed to a sibling temporary file, decompressed and SHA-256 verified, then atomically replaced.
-- A `.bak` copy is retained before replacement.
-- Commit is explicit; closing or cancelling the editor never silently commits.
+- A .bak copy is retained before replacement.
+- Commit is explicit; opening Paint.NET never silently commits.
+- Temporary decoded DDS data is stored under the current user's local application data folder.
 
-See [docs/EDITOR_BRIDGE.md](docs/EDITOR_BRIDGE.md) for the architecture and integration notes.
+See docs/EDITOR_BRIDGE.md for architecture and recovery notes.

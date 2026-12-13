@@ -23,5 +23,5 @@ if errorlevel 1 (
 
 echo.
 echo Done. Double-click a DDS-based .zst file to open it in Paint.NET.
-echo If Windows asks which app to use, choose ZST Editor Bridge / Python.
+echo If Windows asks which app to use, choose ZST Editor Bridge (Paint.NET).
 pause

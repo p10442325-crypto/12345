@@ -177,6 +177,11 @@ class EditSession:
                           max_input_size=self.max_output_size)
             report("ZST 압축 무결성 및 원본 데이터 일치 여부 확인 중...")
             verify_round_trip(self.payload, staged)
+            if staged.stat().st_size > DEFAULT_MAX_OUTPUT:
+                raise ValueError(
+                    "Compressed ZST exceeds the runtime's 512 MiB file-size limit; "
+                    "the original archive was not changed."
+                )
             staged_archive_sha256 = sha256_file(staged)
 
             # Check once more immediately before creating the backup.

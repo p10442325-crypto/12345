@@ -4,10 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zst-editor-bridge"
-version = "0.1.0"
+version = "0.2.0"
 description = "Managed external-editor bridge for Zstandard-compressed mod resources"
-requires-python = ">=3.10"
-dependencies = ["zstandard>=0.22.0"]
+requires-python = ">=3.11"
+dependencies = [
+    "zstandard>=0.22.0",
+    "Pillow>=10.0.0",
+    "texture2ddecoder>=1.0.6",
+    "ispc-texcomp>=1.0.1",
+]
 
 [project.scripts]
 zst-editor-bridge = "zst_editor_bridge.cli:main"

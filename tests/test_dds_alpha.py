@@ -25,6 +25,25 @@ def make_bc7_dds(blocks: bytes, *, width: int = 4, height: int = 4, dxgi: int = 
     return bytes(header) + blocks
 
 
+class Bc7CodecDependencySmokeTests(unittest.TestCase):
+    def test_real_bc7_encoder_and_decoder_are_available(self):
+        import ispc_texcomp
+        import texture2ddecoder
+
+        rgba = bytes(
+            channel
+            for _ in range(16)
+            for channel in (40, 90, 180, 0 if _ < 8 else 255)
+        )
+        surface = ispc_texcomp.RGBASurface(rgba, 4, 4, 16)
+        settings = ispc_texcomp.BC7EncSettings.from_profile("alpha_slow")
+        encoded = ispc_texcomp.compress_blocks_bc7(surface, settings)
+        decoded = texture2ddecoder.decode_bc7(encoded, 4, 4)
+
+        self.assertEqual(len(encoded), 16)
+        self.assertEqual(len(decoded), 4 * 4 * 4)
+
+
 class Bc7AlphaTests(unittest.TestCase):
     def test_inspect_supported_bc7_dds(self):
         with tempfile.TemporaryDirectory() as folder:

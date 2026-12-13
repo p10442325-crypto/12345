@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 
 from .zstd_io import (
     DEFAULT_MAX_OUTPUT, compress_file, decompress_to_file, sha256_file,
@@ -109,10 +110,22 @@ class EditSession:
             details["format"] = validate_dds(self.payload)
         return details
 
-    def commit(self, *, backup: bool = True, level: int = 19) -> dict:
+    def commit(
+        self,
+        *,
+        backup: bool = True,
+        level: int = 19,
+        progress_callback: Callable[[str], None] | None = None,
+    ) -> dict:
         """Recompress, round-trip verify, conflict-check, then atomically replace."""
         if self.closed:
             raise RuntimeError("Edit session is already closed")
+
+        def report(message: str) -> None:
+            if progress_callback is not None:
+                progress_callback(message)
+
+        report("수정된 DDS 파일 확인 중...")
         details = self.validate()
         if (
             self.validate_as == "dds"
@@ -130,9 +143,13 @@ class EditSession:
         if self.original_alpha_payload is not None:
             from .dds_alpha import restore_original_bc7_alpha
 
+            report("BC7 텍스처의 원본 알파 채널 복원 및 재압축 중...")
             alpha_preservation = restore_original_bc7_alpha(
-                self.original_alpha_payload, self.payload
+                self.original_alpha_payload,
+                self.payload,
+                progress_callback=report,
             )
+        report("최종 DDS 검사 중...")
         details = self.validate()
         current_archive_hash = sha256_file(self.archive)
         if current_archive_hash != self.original_archive_sha256:
@@ -155,8 +172,10 @@ class EditSession:
             f".{backup_path.name}.{self.session_id}.tmp"
         )
         try:
+            report("편집된 DDS를 ZST로 압축 중...")
             compress_file(self.payload, staged, level=level,
                           max_input_size=self.max_output_size)
+            report("ZST 압축 무결성 및 원본 데이터 일치 여부 확인 중...")
             verify_round_trip(self.payload, staged)
             staged_archive_sha256 = sha256_file(staged)
 
@@ -167,6 +186,7 @@ class EditSession:
                 )
 
             if backup:
+                report("원본 ZST 백업 파일 생성 및 검증 중...")
                 shutil.copy2(self.archive, backup_staged)
                 if sha256_file(backup_staged) != self.original_archive_sha256:
                     raise OSError(
@@ -196,6 +216,7 @@ class EditSession:
                     f"Verified backup disappeared before replacement: {backup_path}"
                 )
 
+            report("검증이 끝났습니다. 원본 ZST 파일 교체 중...")
             os.replace(staged, self.archive)
             final_archive_sha256 = sha256_file(self.archive)
             if final_archive_sha256 != staged_archive_sha256:
@@ -217,6 +238,7 @@ class EditSession:
 
             self._write_metadata("COMMITTED")
             self.closed = True
+            report("저장 및 백업 확인 완료")
             return {
                 "archive": str(self.archive),
                 "backup": str(backup_path) if backup else None,

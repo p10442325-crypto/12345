@@ -85,7 +85,7 @@ def compress_file(
     digest = hashlib.sha256()
     try:
         with input_file.open("rb") as src, output_zst.open("wb") as dst:
-            with compressor.stream_writer(dst, closefd=False) as writer:
+            with compressor.stream_writer(dst, size=size, closefd=False) as writer:
                 while True:
                     chunk = src.read(CHUNK_SIZE)
                     if not chunk:

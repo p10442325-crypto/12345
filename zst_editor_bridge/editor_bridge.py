@@ -1,0 +1,171 @@
+"""External-editor session lifecycle with explicit, guarded commit."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+
+from .zstd_io import (
+    DEFAULT_MAX_OUTPUT, compress_file, decompress_to_file, sha256_file,
+    verify_round_trip,
+)
+from .validation import validate_dds
+
+DEFAULT_SESSION_ROOT = Path(
+    os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+) / "ZSTEditorBridge" / "Sessions"
+
+
+class EditConflictError(RuntimeError):
+    """The original archive changed after the edit session was created."""
+
+
+class EditSession:
+    def __init__(
+        self,
+        archive: Path,
+        *,
+        session_root: Path | None = None,
+        max_output_size: int = DEFAULT_MAX_OUTPUT,
+        validate_as: str | None = None,
+    ):
+        self.archive = Path(archive).expanduser().resolve()
+        if not self.archive.is_file():
+            raise FileNotFoundError(self.archive)
+        if self.archive.suffix.lower() != ".zst":
+            raise ValueError("Expected a .zst archive")
+        self.session_id = uuid.uuid4().hex
+        self.directory = Path(session_root or DEFAULT_SESSION_ROOT) / self.session_id
+        self.directory.mkdir(parents=True, exist_ok=False)
+        self.payload_suffix = self.archive.with_suffix("").suffix or ".bin"
+        self.payload = self.directory / f"working{self.payload_suffix}"
+        self.metadata_path = self.directory / "session.json"
+        self.max_output_size = max_output_size
+        self.validate_as = validate_as
+        self.original_archive_sha256 = sha256_file(self.archive)
+        self.created_at = time.time()
+        self.closed = False
+
+        try:
+            restored = decompress_to_file(
+                self.archive, self.payload, max_output_size=max_output_size
+            )
+        except Exception:
+            shutil.rmtree(self.directory, ignore_errors=True)
+            raise
+        self.original_payload_sha256 = restored["sha256"]
+        self._write_metadata("EXTRACTED")
+
+    def _write_metadata(self, state: str) -> None:
+        data = {
+            "session_id": self.session_id,
+            "state": state,
+            "archive": str(self.archive),
+            "payload": str(self.payload),
+            "original_archive_sha256": self.original_archive_sha256,
+            "original_payload_sha256": self.original_payload_sha256,
+            "created_at": self.created_at,
+            "updated_at": time.time(),
+        }
+        self.metadata_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def launch(self, executable: str | Path, arguments: list[str] | None = None) -> subprocess.Popen:
+        """Launch editor. Use {file} in arguments to select the working payload."""
+        executable = str(executable)
+        if not Path(executable).is_file():
+            raise FileNotFoundError(f"Editor executable not found: {executable}")
+        args = [str(arg).replace("{file}", str(self.payload)) for arg in (arguments or [])]
+        if not any("{file}" in str(arg) for arg in (arguments or [])):
+            args.append(str(self.payload))
+        self._write_metadata("EDITOR_LAUNCHED")
+        return subprocess.Popen([executable, *args], shell=False)
+
+    def validate(self) -> dict:
+        if not self.payload.is_file():
+            raise FileNotFoundError("Edited payload no longer exists")
+        if self.payload.stat().st_size == 0:
+            raise ValueError("Edited payload is empty")
+        if self.payload.stat().st_size > self.max_output_size:
+            raise ValueError("Edited payload exceeds configured size limit")
+        details = {"size": self.payload.stat().st_size,
+                   "sha256": sha256_file(self.payload)}
+        if self.validate_as == "dds":
+            details["format"] = validate_dds(self.payload)
+        return details
+
+    def commit(self, *, backup: bool = True, level: int = 19) -> dict:
+        """Recompress, round-trip verify, conflict-check, then atomically replace."""
+        if self.closed:
+            raise RuntimeError("Edit session is already closed")
+        details = self.validate()
+        current_archive_hash = sha256_file(self.archive)
+        if current_archive_hash != self.original_archive_sha256:
+            raise EditConflictError(
+                "Original ZST changed during editing; refusing to overwrite it"
+            )
+
+        staged = self.archive.with_name(
+            f".{self.archive.name}.{self.session_id}.tmp"
+        )
+        backup_path = self.archive.with_name(self.archive.name + ".bak")
+        try:
+            compress_file(self.payload, staged, level=level,
+                          max_input_size=self.max_output_size)
+            verify_round_trip(self.payload, staged)
+
+            # Check once more immediately before replacement.
+            if sha256_file(self.archive) != self.original_archive_sha256:
+                raise EditConflictError(
+                    "Original ZST changed before commit; refusing replacement"
+                )
+            if backup:
+                shutil.copy2(self.archive, backup_path)
+            os.replace(staged, self.archive)
+            self._write_metadata("COMMITTED")
+            self.closed = True
+            return {
+                "archive": str(self.archive),
+                "backup": str(backup_path) if backup else None,
+                "payload": details,
+                "archive_sha256": sha256_file(self.archive),
+            }
+        finally:
+            staged.unlink(missing_ok=True)
+
+    def cancel(self, *, keep_session: bool = False) -> None:
+        if self.closed:
+            return
+        self._write_metadata("CANCELLED")
+        self.closed = True
+        if not keep_session:
+            shutil.rmtree(self.directory, ignore_errors=True)
+
+    def cleanup(self) -> None:
+        """Remove session files after successful commit or after user confirmation."""
+        if self.directory.exists():
+            shutil.rmtree(self.directory, ignore_errors=True)
+
+
+def edit_archive(
+    archive: Path,
+    executable: str | Path,
+    arguments: list[str] | None = None,
+    *,
+    validate_as: str | None = None,
+    wait: bool = False,
+) -> EditSession:
+    """Create a session and launch an editor; caller decides when to commit."""
+    session = EditSession(archive, validate_as=validate_as)
+    try:
+        process = session.launch(executable, arguments)
+        if wait:
+            process.wait()
+        return session
+    except Exception:
+        session.cancel()
+        raise

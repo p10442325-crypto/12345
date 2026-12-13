@@ -174,11 +174,19 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
         result = _commit_with_progress(session)
         if not keep_session:
             session.cleanup()
+        alpha_result = result.get("alpha_preservation")
+        alpha_message = ""
+        if alpha_result:
+            alpha_message = (
+                "원본 BC7 알파 채널 복원 완료 "
+                f"(평균 오차 {alpha_result['mean_alpha_error']:.4f}, "
+                f"최대 오차 {alpha_result['max_alpha_error']})\n"
+            )
         _show_message(
             "info",
             "ZST Editor Bridge - 저장 완료",
             "편집한 DDS를 .zst로 다시 압축하고 원본에 반영했습니다.\n"
-            + ("원본 BC7 알파 채널을 보존했습니다.\n" if result.get("alpha_preservation") else "")
+            + alpha_message
             + f"\n적용한 파일:\n{result['archive']}\n\n백업 파일: {result['backup']}",
         )
         return 0

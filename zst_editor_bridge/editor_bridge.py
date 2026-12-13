@@ -151,19 +151,70 @@ class EditSession:
                     self.archive.name + f".bak.{suffix}"
                 )
                 suffix += 1
+        backup_staged = backup_path.with_name(
+            f".{backup_path.name}.{self.session_id}.tmp"
+        )
         try:
             compress_file(self.payload, staged, level=level,
                           max_input_size=self.max_output_size)
             verify_round_trip(self.payload, staged)
+            staged_archive_sha256 = sha256_file(staged)
 
-            # Check once more immediately before replacement.
+            # Check once more immediately before creating the backup.
             if sha256_file(self.archive) != self.original_archive_sha256:
                 raise EditConflictError(
-                    "Original ZST changed before commit; refusing replacement"
+                    "Original ZST changed before backup creation; refusing replacement"
                 )
+
             if backup:
-                shutil.copy2(self.archive, backup_path)
+                shutil.copy2(self.archive, backup_staged)
+                if sha256_file(backup_staged) != self.original_archive_sha256:
+                    raise OSError(
+                        "Backup verification failed. The original ZST was not replaced."
+                    )
+                os.replace(backup_staged, backup_path)
+                if (
+                    not backup_path.is_file()
+                    or sha256_file(backup_path) != self.original_archive_sha256
+                ):
+                    raise OSError(
+                        f"Backup file could not be verified: {backup_path}. "
+                        "The original ZST was not replaced."
+                    )
+
+            # Check the source again after backup creation and immediately before
+            # replacing it. Never replace the source if the backup is missing.
+            if sha256_file(self.archive) != self.original_archive_sha256:
+                raise EditConflictError(
+                    "Original ZST changed before final replacement; refusing replacement"
+                )
+            if backup and (
+                not backup_path.is_file()
+                or sha256_file(backup_path) != self.original_archive_sha256
+            ):
+                raise OSError(
+                    f"Verified backup disappeared before replacement: {backup_path}"
+                )
+
             os.replace(staged, self.archive)
+            final_archive_sha256 = sha256_file(self.archive)
+            if final_archive_sha256 != staged_archive_sha256:
+                # Restore the exact original ZST from its verified backup.
+                if backup and backup_path.is_file():
+                    restore_staged = self.archive.with_name(
+                        f".{self.archive.name}.{self.session_id}.restore"
+                    )
+                    try:
+                        shutil.copy2(backup_path, restore_staged)
+                        if sha256_file(restore_staged) == self.original_archive_sha256:
+                            os.replace(restore_staged, self.archive)
+                    finally:
+                        restore_staged.unlink(missing_ok=True)
+                raise OSError(
+                    "The replaced ZST did not match the verified staged archive. "
+                    "The original was restored when possible."
+                )
+
             self._write_metadata("COMMITTED")
             self.closed = True
             return {
@@ -171,10 +222,11 @@ class EditSession:
                 "backup": str(backup_path) if backup else None,
                 "payload": details,
                 "alpha_preservation": alpha_preservation,
-                "archive_sha256": sha256_file(self.archive),
+                "archive_sha256": final_archive_sha256,
             }
         finally:
             staged.unlink(missing_ok=True)
+            backup_staged.unlink(missing_ok=True)
 
     def cancel(self, *, keep_session: bool = False) -> None:
         if self.closed:

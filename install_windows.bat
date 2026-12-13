@@ -6,7 +6,7 @@ echo Installing ZST Editor Bridge...
 py -3 -m pip install .
 if errorlevel 1 (
     echo.
-    echo Installation failed. Make sure Python 3.10+ and the Python Launcher are installed.
+    echo Installation failed. Make sure Python 3.11+ and the Python Launcher are installed.
     pause
     exit /b 1
 )

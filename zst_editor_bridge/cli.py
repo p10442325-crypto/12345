@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import queue
 from pathlib import Path
 import shlex
 import sys
+import threading
 
 from .editor_bridge import EditSession
 from .validation import validate_dds
@@ -42,6 +44,83 @@ def _show_message(kind: str, title: str, message: str) -> None:
             root.destroy()
     except Exception:
         print(f"{title}: {message}", file=sys.stderr)
+
+
+def _commit_with_progress(session: EditSession) -> dict:
+    """Run the lengthy commit in a worker while keeping a visible Windows dialog."""
+    try:
+        import tkinter
+        from tkinter import ttk
+    except Exception:
+        return session.commit(progress_callback=lambda message: print(message, file=sys.stderr))
+
+    updates: queue.Queue[str | None] = queue.Queue()
+    outcome: dict = {}
+
+    root = tkinter.Tk()
+    root.withdraw()
+    dialog = tkinter.Toplevel(root)
+    dialog.title("ZST Editor Bridge - 저장 중")
+    dialog.resizable(False, False)
+    dialog.attributes("-topmost", True)
+
+    label = tkinter.Label(
+        dialog,
+        text="저장 준비 중...",
+        justify="left",
+        wraplength=440,
+        padx=20,
+        pady=16,
+    )
+    label.pack(fill="x")
+
+    progress = ttk.Progressbar(dialog, mode="indeterminate", length=400)
+    progress.pack(padx=20, pady=(0, 18))
+    progress.start(12)
+    dialog.protocol("WM_DELETE_WINDOW", lambda: None)
+
+    def run_commit() -> None:
+        try:
+            outcome["result"] = session.commit(progress_callback=updates.put)
+        except Exception as exc:
+            outcome["error"] = exc
+        finally:
+            updates.put(None)
+
+    worker = threading.Thread(
+        target=run_commit,
+        name="ZST-Editor-Commit",
+        daemon=True,
+    )
+    worker.start()
+
+    def poll_updates() -> None:
+        finished = False
+        while True:
+            try:
+                message = updates.get_nowait()
+            except queue.Empty:
+                break
+            if message is None:
+                finished = True
+                break
+            label.configure(text=message)
+
+        if finished:
+            progress.stop()
+            dialog.destroy()
+            root.quit()
+        else:
+            root.after(100, poll_updates)
+
+    root.after(100, poll_updates)
+    root.mainloop()
+    root.destroy()
+    worker.join()
+
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["result"]
 
 
 def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
@@ -92,7 +171,7 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
             )
             return 0
 
-        result = session.commit()
+        result = _commit_with_progress(session)
         if not keep_session:
             session.cleanup()
         _show_message(

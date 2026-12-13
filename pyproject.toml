@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zst-editor-bridge"
-version = "0.2.1"
+version = "0.2.2"
 description = "Managed external-editor bridge for Zstandard-compressed mod resources"
 requires-python = ">=3.11"
 dependencies = [

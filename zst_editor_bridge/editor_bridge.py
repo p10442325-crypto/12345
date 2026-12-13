@@ -113,6 +113,19 @@ class EditSession:
         """Recompress, round-trip verify, conflict-check, then atomically replace."""
         if self.closed:
             raise RuntimeError("Edit session is already closed")
+        details = self.validate()
+        if (
+            self.validate_as == "dds"
+            and details["sha256"] == self.original_payload_sha256
+        ):
+            raise ValueError(
+                "No saved changes were detected in the temporary DDS. "
+                "Paint.NET may have saved a different copy, or the document may "
+                "not have been saved yet. Use Ctrl+S on the DDS opened by the "
+                "ZST Editor Bridge, close that document, then try again. "
+                f"Expected file: {self.payload}. The original ZST was not changed."
+            )
+
         alpha_preservation = None
         if self.original_alpha_payload is not None:
             from .dds_alpha import restore_original_bc7_alpha

@@ -100,7 +100,7 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
             "ZST Editor Bridge - 저장 완료",
             "편집한 DDS를 .zst로 다시 압축하고 원본에 반영했습니다.\n"
             + ("원본 BC7 알파 채널을 보존했습니다.\n" if result.get("alpha_preservation") else "")
-            + f"\n백업 파일: {result['backup']}",
+            + f"\n적용한 파일:\n{result['archive']}\n\n백업 파일: {result['backup']}",
         )
         return 0
     except Exception as exc:
@@ -108,7 +108,7 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
         _show_message(
             "error",
             "ZST Editor Bridge - 오류",
-            f"{exc}\n\n복구용 임시 파일 위치:\n{session.payload}",
+            f"{exc}\n\n대상 원본 파일:\n{session.archive}\n\n복구용 임시 파일 위치:\n{session.payload}",
         )
         return 2
 

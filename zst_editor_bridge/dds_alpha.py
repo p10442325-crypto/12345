@@ -131,6 +131,7 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
 
     original_bytes = original_path.read_bytes()
     edited_bytes = edited_path.read_bytes()
+    original_header = original_bytes[:original_info.data_offset]
     width, height = original_info.width, original_info.height
     original_blocks = original_bytes[original_info.data_offset:]
     edited_blocks = edited_bytes[edited_info.data_offset:]
@@ -199,9 +200,7 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
 
     staged_path = edited_path.with_name(edited_path.name + ".alpha.tmp")
     try:
-        staged_path.write_bytes(
-            original_bytes[:original_info.data_offset] + bytes(new_blocks)
-        )
+        staged_path.write_bytes(original_header + bytes(new_blocks))
         os.replace(staged_path, edited_path)
     finally:
         staged_path.unlink(missing_ok=True)

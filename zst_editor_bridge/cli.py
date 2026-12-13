@@ -22,7 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     edit_cmd.add_argument("--editor", required=True, help="editor executable path")
     edit_cmd.add_argument("--args", default="{file}",
                           help='editor arguments; use "{file}" as the payload path')
-    edit_cmd.add_argument("--type", choices=("dds", "binary"), default="dds")
+    edit_cmd.add_argument("--type", choices=("auto", "dds", "binary"), default="auto")
     edit_cmd.add_argument("--keep-session", action="store_true",
                           help="keep temporary files after the operation")
     return parser
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
 
         session = EditSession(
             args.archive,
-            validate_as="dds" if args.type == "dds" else None,
+            validate_as=(\n                "dds" if args.type == "dds" or\n                (args.type == "auto" and args.archive.with_suffix("").suffix.lower() == ".dds")\n                else None\n            ),
         )
         print(f"Temporary edit file: {session.payload}")
         try:

@@ -4,19 +4,23 @@ A Windows-friendly bridge for editing resources stored as single-frame Zstandard
 
 ## Paint.NET double-click workflow (Windows)
 
-The recommended workflow for DDS textures is now supported:
+The recommended workflow for DDS textures is supported:
 
-1. Install Python 3.10 or newer.
-2. Keep Paint.NET installed. It supports DDS files and its official paintdotnet: protocol is used to open the extracted DDS.
+1. Install Python 3.11 or newer.
+2. Keep Paint.NET installed. Its official \`paintdotnet:"<path>"\` protocol is used to open the extracted DDS.
 3. Extract this repository to a folder.
-4. Double-click **install_windows.bat**.
+4. Double-click **install_windows.bat**. This installs the bridge and its DDS codec dependencies.
 5. Double-click a DDS archive such as **Diffuse.dds.zst** in Explorer.
 6. Edit in Paint.NET, press Ctrl+S, and finish/close the DDS document.
-7. Confirm the commit dialog. The bridge recompresses the DDS and updates the original ZST.
+7. Confirm the commit dialog. The bridge validates the edited DDS and recompresses it into the original ZST.
 
-The installer registers the .zst file association for the current Windows user only. It remembers the previous default association so that **uninstall_windows.bat** can restore it when possible. Windows may still show an “Open with” confirmation; choose ZST Editor Bridge (Paint.NET) and allow it to open the file.
+### BC7 alpha-channel preservation
 
-Only .zst files whose decompressed payload is a valid basic DDS file are accepted by the Paint.NET double-click workflow. Other ZST resources are not modified by that workflow.
+Paint.NET may re-encode a BC7 texture with different alpha values. For supported BC7 textures, the bridge keeps the edited RGB pixels but restores the alpha channel decoded from the original DDS before it writes the ZST. It re-encodes the merged pixels to BC7 and decodes the result again to check the alpha error. If the format, dimensions, or alpha check is not safe, the commit is stopped and the original ZST is left untouched.
+
+Automatic alpha preservation currently supports DX10 BC7_UNORM / BC7_UNORM_SRGB 2D textures with one mip level, one array slice, and dimensions divisible by four. Other DDS formats continue through the normal edit workflow without automatic alpha restoration. BC7 recompression is lossy, so RGB data can change slightly during re-encoding.
+
+The installer registers the .zst file association for the current Windows user only. It remembers the previous default association so that **uninstall_windows.bat** can restore it when possible. Windows may still show an “Open with” confirmation; choose **ZST Editor Bridge (Paint.NET)**.
 
 ## Manual command-line use
 
@@ -46,8 +50,8 @@ For non-DDS resources, use --type binary; this checks the Zstandard stream and r
 - Zstandard checksum is verified when present; new frames are written with checksum and content size.
 - The source archive's SHA-256 is checked again before commit to prevent overwriting concurrent changes.
 - The edited payload is re-compressed to a sibling temporary file, decompressed and SHA-256 verified, then atomically replaced.
-- A .bak copy is retained before replacement.
+- A \`.bak\` copy is retained before replacement.
 - Commit is explicit; opening Paint.NET never silently commits.
-- Temporary decoded DDS data is stored under the current user's local application data folder.
+- Temporary decoded DDS data and the original BC7 alpha source are kept under the current user's local application data folder for the edit session.
 
 See docs/EDITOR_BRIDGE.md for architecture and recovery notes.

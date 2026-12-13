@@ -47,6 +47,18 @@ class EditSessionBackupTests(unittest.TestCase):
                 sha256_file(backup), session.original_archive_sha256
             )
 
+    def test_commit_reports_progress_stages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _archive, session = self._create_session(root)
+            progress = []
+            session.commit(progress_callback=progress.append)
+
+            self.assertIn("편집된 DDS를 ZST로 압축 중...", progress)
+            self.assertIn("ZST 압축 무결성 및 원본 데이터 일치 여부 확인 중...", progress)
+            self.assertIn("원본 ZST 백업 파일 생성 및 검증 중...", progress)
+            self.assertEqual(progress[-1], "저장 및 백업 확인 완료")
+
     def test_backup_failure_leaves_original_archive_untouched(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

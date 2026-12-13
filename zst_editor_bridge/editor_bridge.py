@@ -113,6 +113,13 @@ class EditSession:
             f".{self.archive.name}.{self.session_id}.tmp"
         )
         backup_path = self.archive.with_name(self.archive.name + ".bak")
+        if backup and backup_path.exists():
+            suffix = 1
+            while backup_path.exists():
+                backup_path = self.archive.with_name(
+                    self.archive.name + f".bak.{suffix}"
+                )
+                suffix += 1
         try:
             compress_file(self.payload, staged, level=level,
                           max_input_size=self.max_output_size)

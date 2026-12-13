@@ -7,7 +7,104 @@ import shlex
 import sys
 
 from .editor_bridge import EditSession
+from .validation import validate_dds
+from .windows_integration import (
+    install_zst_association,
+    launch_paintnet,
+    uninstall_zst_association,
+)
 from .zstd_io import inspect_archive
+
+
+def _validate_mode(archive: Path, requested: str) -> str | None:
+    if requested == "dds":
+        return "dds"
+    if requested == "binary":
+        return None
+    inner_suffix = archive.with_suffix("").suffix.lower()
+    return "dds" if inner_suffix == ".dds" else None
+
+
+def _show_message(kind: str, title: str, message: str) -> None:
+    """Display a Windows dialog when running from pythonw; otherwise use stderr."""
+    try:
+        import tkinter
+        from tkinter import messagebox
+
+        root = tkinter.Tk()
+        root.withdraw()
+        try:
+            if kind == "error":
+                messagebox.showerror(title, message, parent=root)
+            else:
+                messagebox.showinfo(title, message, parent=root)
+        finally:
+            root.destroy()
+    except Exception:
+        print(f"{title}: {message}", file=sys.stderr)
+
+
+def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
+    """Extract a DDS, open Paint.NET, then explicitly confirm before repacking."""
+    if sys.platform != "win32":
+        raise OSError("The Paint.NET double-click workflow is Windows-only.")
+
+    session = EditSession(archive, validate_as="dds")
+    try:
+        validate_dds(session.payload)
+        launch_paintnet(session.payload)
+
+        try:
+            import tkinter
+            from tkinter import messagebox
+
+            root = tkinter.Tk()
+            root.withdraw()
+            try:
+                should_commit = messagebox.askyesno(
+                    "ZST Editor Bridge - 편집 완료 확인",
+                    "Paint.NET에서 DDS 편집을 마쳤나요?\n\n"
+                    "1. Paint.NET에서 Ctrl+S로 저장하세요.\n"
+                    "2. DDS 문서를 닫거나 저장이 끝난 것을 확인하세요.\n"
+                    "3. 여기서 예를 누르면 원본 .zst를 갱신합니다.\n\n"
+                    "아니오를 누르면 변경 사항을 취소하고 원본을 유지합니다.",
+                    default=messagebox.NO,
+                    parent=root,
+                )
+            finally:
+                root.destroy()
+        except Exception:
+            answer = input(
+                "Paint.NET에서 저장을 마쳤나요? Commit changes? [y/N] "
+            ).strip().lower()
+            should_commit = answer in ("y", "yes")
+
+        if not should_commit:
+            session.cancel(keep_session=keep_session)
+            _show_message(
+                "info", "ZST Editor Bridge",
+                "편집을 취소했습니다. 원본 .zst 파일은 변경되지 않았습니다.",
+            )
+            return 0
+
+        result = session.commit()
+        if not keep_session:
+            session.cleanup()
+        _show_message(
+            "info",
+            "ZST Editor Bridge - 저장 완료",
+            "편집한 DDS를 .zst로 다시 압축하고 원본에 반영했습니다.\n\n"
+            f"백업 파일: {result['backup']}",
+        )
+        return 0
+    except Exception as exc:
+        session.cancel(keep_session=True)
+        _show_message(
+            "error",
+            "ZST Editor Bridge - 오류",
+            f"{exc}\n\n복구용 임시 파일 위치:\n{session.payload}",
+        )
+        return 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,11 +117,30 @@ def build_parser() -> argparse.ArgumentParser:
     edit_cmd = sub.add_parser("edit", help="open an archive in an external editor")
     edit_cmd.add_argument("archive", type=Path)
     edit_cmd.add_argument("--editor", required=True, help="editor executable path")
-    edit_cmd.add_argument("--args", default="{file}",
-                          help='editor arguments; use "{file}" as the payload path')
+    edit_cmd.add_argument(
+        "--args", default="{file}",
+        help='editor arguments; use "{file}" as the payload path',
+    )
     edit_cmd.add_argument("--type", choices=("auto", "dds", "binary"), default="auto")
-    edit_cmd.add_argument("--keep-session", action="store_true",
-                          help="keep temporary files after the operation")
+    edit_cmd.add_argument(
+        "--keep-session", action="store_true",
+        help="keep temporary files after the operation",
+    )
+
+    open_cmd = sub.add_parser(
+        "open", help="open a DDS-based ZST archive in Paint.NET (Windows)"
+    )
+    open_cmd.add_argument("archive", type=Path)
+    open_cmd.add_argument("--keep-session", action="store_true")
+
+    sub.add_parser(
+        "install-association",
+        help="make double-clicking .zst open DDS resources in Paint.NET (Windows)",
+    )
+    sub.add_parser(
+        "uninstall-association",
+        help="remove the .zst association and restore the previous default when possible",
+    )
     return parser
 
 
@@ -38,10 +154,27 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Payload SHA-256: {result['sha256']}")
             return 0
 
-        session = EditSession(
-            args.archive,
-            validate_as=(\n                "dds" if args.type == "dds" or\n                (args.type == "auto" and args.archive.with_suffix("").suffix.lower() == ".dds")\n                else None\n            ),
-        )
+        if args.command == "install-association":
+            command = install_zst_association()
+            print("Registered .zst handler for the current Windows user.")
+            print(f"Command: {command}")
+            return 0
+
+        if args.command == "uninstall-association":
+            restored = uninstall_zst_association()
+            print("Removed the ZST Editor Bridge file association.")
+            print(
+                "Previous .zst default was restored."
+                if restored else
+                "No previous default association was available to restore."
+            )
+            return 0
+
+        if args.command == "open":
+            return _open_in_paintnet(args.archive, keep_session=args.keep_session)
+
+        validate_as = _validate_mode(args.archive, args.type)
+        session = EditSession(args.archive, validate_as=validate_as)
         print(f"Temporary edit file: {session.payload}")
         try:
             command_args = shlex.split(args.args, posix=False)
@@ -51,7 +184,9 @@ def main(argv: list[str] | None = None) -> int:
             process.wait()
             if not session.payload.exists():
                 raise FileNotFoundError("Editor removed the temporary payload")
-            answer = input("Commit edited data back to the .zst archive? [y/N] ").strip().lower()
+            answer = input(
+                "Commit edited data back to the .zst archive? [y/N] "
+            ).strip().lower()
             if answer not in ("y", "yes"):
                 session.cancel(keep_session=args.keep_session)
                 print("Cancelled; original archive was not changed.")

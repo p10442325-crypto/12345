@@ -12,7 +12,7 @@ DX10_HEADER_SIZE = 20
 DXGI_FORMAT_BC7_UNORM = 98
 DXGI_FORMAT_BC7_UNORM_SRGB = 99
 D3D10_RESOURCE_DIMENSION_TEXTURE2D = 3
-MAX_BC7_PIXELS = 64 * 1024 * 1024
+MAX_BC7_PIXELS = 16 * 1024 * 1024
 MAX_ALPHA_MEAN_ERROR = 2.0
 MAX_ALPHA_PIXEL_ERROR = 24
 
@@ -149,17 +149,21 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
         source_image = Image.frombytes(
             "RGBA", (width, height), original_bgra, "raw", ("BGRA",)
         )
+        source_alpha = source_image.getchannel("A")
         edited_image = Image.frombytes(
             "RGBA", (width, height), edited_bgra, "raw", ("BGRA",)
         )
-        edited_image.putalpha(source_image.getchannel("A"))
+        edited_image.putalpha(source_alpha)
         rgba_pixels = edited_image.tobytes("raw", "RGBA")
+        del source_image, edited_image, original_bytes, edited_bytes
+        del original_blocks, edited_blocks, original_bgra, edited_bgra
 
         surface = ispc_texcomp.RGBASurface(
             rgba_pixels, width, height, width * 4
         )
         settings = ispc_texcomp.BC7EncSettings.from_profile("alpha_slow")
         new_blocks = ispc_texcomp.compress_blocks_bc7(surface, settings)
+        del surface, settings, rgba_pixels
     except Exception as exc:
         raise DdsAlphaPreservationError(f"Could not re-encode BC7 texture: {exc}") from exc
 
@@ -174,12 +178,13 @@ def restore_original_bc7_alpha(original_path: Path, edited_path: Path) -> dict:
             "RGBA", (width, height), verified_bgra, "raw", ("BGRA",)
         )
         alpha_difference = ImageChops.difference(
-            source_image.getchannel("A"), verified_image.getchannel("A")
+            source_alpha, verified_image.getchannel("A")
         )
         histogram = alpha_difference.histogram()
         pixel_count = width * height
         mean_error = sum(value * count for value, count in enumerate(histogram)) / pixel_count
         max_error = max((value for value, count in enumerate(histogram) if count), default=0)
+        del verified_bgra, verified_image, alpha_difference, histogram
     except Exception as exc:
         raise DdsAlphaPreservationError(
             f"Could not verify the re-encoded BC7 alpha channel: {exc}"

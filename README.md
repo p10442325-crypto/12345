@@ -14,7 +14,7 @@ The recommended workflow for DDS textures is now supported:
 6. Edit in Paint.NET, press Ctrl+S, and finish/close the DDS document.
 7. Confirm the commit dialog. The bridge recompresses the DDS and updates the original ZST.
 
-The installer registers the .zst file association for the current Windows user only. It remembers the previous default association so that **uninstall_windows.bat** can restore it when possible. Windows may still show an “Open with” confirmation; choose ZST Editor Bridge / Python and allow it to open the file.
+The installer registers the .zst file association for the current Windows user only. It remembers the previous default association so that **uninstall_windows.bat** can restore it when possible. Windows may still show an “Open with” confirmation; choose ZST Editor Bridge (Paint.NET) and allow it to open the file.
 
 Only .zst files whose decompressed payload is a valid basic DDS file are accepted by the Paint.NET double-click workflow. Other ZST resources are not modified by that workflow.
 

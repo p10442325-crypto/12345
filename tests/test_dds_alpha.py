@@ -55,6 +55,52 @@ class Bc7AlphaTests(unittest.TestCase):
         self.assertEqual(info.dxgi_format, 99)
         self.assertEqual(info.data_offset, 148)
 
+    def test_real_bc7_alpha_restore_round_trip(self):
+        import ispc_texcomp
+        import texture2ddecoder
+        from PIL import Image, ImageChops
+
+        source_rgba = bytes(
+            channel
+            for y in range(4)
+            for x in range(4)
+            for channel in (x * 70, y * 70, (x + y) * 30, (0, 64, 128, 255)[x])
+        )
+        edited_rgba = bytes(
+            channel
+            for y in range(4)
+            for x in range(4)
+            for channel in (255 - x * 50, 255 - y * 50, 20, 255)
+        )
+
+        def encode(rgba):
+            surface = ispc_texcomp.RGBASurface(rgba, 4, 4, 16)
+            settings = ispc_texcomp.BC7EncSettings.from_profile("alpha_slow")
+            return ispc_texcomp.compress_blocks_bc7(surface, settings)
+
+        original_blocks = encode(source_rgba)
+        edited_blocks = encode(edited_rgba)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = root / "original.dds"
+            edited = root / "edited.dds"
+            original.write_bytes(make_bc7_dds(original_blocks))
+            edited.write_bytes(make_bc7_dds(edited_blocks))
+
+            result = restore_original_bc7_alpha(original, edited)
+            final_blocks = edited.read_bytes()[148:]
+            source_decoded = texture2ddecoder.decode_bc7(original_blocks, 4, 4)
+            final_decoded = texture2ddecoder.decode_bc7(final_blocks, 4, 4)
+            source_image = Image.frombytes("RGBA", (4, 4), source_decoded, "raw", ("BGRA",))
+            final_image = Image.frombytes("RGBA", (4, 4), final_decoded, "raw", ("BGRA",))
+            difference = ImageChops.difference(
+                source_image.getchannel("A"), final_image.getchannel("A")
+            )
+
+            self.assertTrue(result["alpha_preserved"])
+            self.assertLessEqual(max(difference.getextrema()), 24)
+
     def test_non_bc7_dds_is_not_modified_by_alpha_path(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "texture.dds"

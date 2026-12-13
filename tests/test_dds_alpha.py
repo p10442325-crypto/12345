@@ -186,6 +186,55 @@ class Bc7AlphaTests(unittest.TestCase):
             self.assertTrue(result["alpha_preserved"])
             self.assertEqual(result["max_alpha_error"], 0)
 
+    def test_allows_sparse_bc7_alpha_quantization_outlier(self):
+        width = height = 16
+        block_bytes = (width // 4) * (height // 4) * 16
+        source = bytearray(bytes(channel for _ in range(width * height) for channel in (0, 0, 0, 100)))
+        edited = bytes(channel for _ in range(width * height) for channel in (20, 40, 60, 255))
+        encoded = bytearray(source)
+        encoded[3] = 133  # One texel differs by 33; image-wide mean remains low.
+
+        def decode_bc7(blocks, _width, _height):
+            if blocks == b"O" * block_bytes:
+                return bytes(source)
+            if blocks == b"E" * block_bytes:
+                return edited
+            if blocks == b"N" * block_bytes:
+                return bytes(encoded)
+            raise AssertionError("Unexpected BC7 block data")
+
+        class FakeSurface:
+            def __init__(self, _data, _width, _height, _stride):
+                pass
+
+        class FakeSettings:
+            @staticmethod
+            def from_profile(_profile):
+                return object()
+
+        fake_decoder = types.SimpleNamespace(decode_bc7=decode_bc7)
+        fake_encoder = types.SimpleNamespace(
+            RGBASurface=FakeSurface,
+            BC7EncSettings=FakeSettings,
+            compress_blocks_bc7=lambda _surface, _settings: b"N" * block_bytes,
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = root / "original.dds"
+            edited_path = root / "edited.dds"
+            original.write_bytes(make_bc7_dds(b"O" * block_bytes, width=width, height=height))
+            edited_path.write_bytes(make_bc7_dds(b"E" * block_bytes, width=width, height=height))
+            with patch.dict(sys.modules, {
+                "texture2ddecoder": fake_decoder,
+                "ispc_texcomp": fake_encoder,
+            }):
+                result = restore_original_bc7_alpha(original, edited_path)
+
+        self.assertTrue(result["alpha_preserved"])
+        self.assertEqual(result["max_alpha_error"], 33)
+        self.assertLess(result["mean_alpha_error"], 0.5)
+
     def test_refuses_alpha_reencode_with_large_error(self):
         source_bgra = bytes(channel for _ in range(16) for channel in (0, 0, 0, 0))
         edited_bgra = bytes(channel for _ in range(16) for channel in (0, 0, 0, 255))

@@ -49,7 +49,12 @@ def _open_in_paintnet(archive: Path, keep_session: bool = False) -> int:
     if sys.platform != "win32":
         raise OSError("The Paint.NET double-click workflow is Windows-only.")
 
-    session = EditSession(archive, validate_as="dds")
+    try:
+        session = EditSession(archive, validate_as="dds")
+    except Exception as exc:
+        _show_message("error", "ZST Editor Bridge - 열기 실패", str(exc))
+        return 2
+
     try:
         validate_dds(session.payload)
         launch_paintnet(session.payload)

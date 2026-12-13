@@ -80,7 +80,7 @@ def install_zst_association() -> str:
         f'"{_pythonw_executable()}" -m zst_editor_bridge.cli open "%1"'
     )
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PROG_ID_KEY) as prog_id:
-        winreg.SetValueEx(prog_id, "", 0, winreg.REG_SZ, "ZST resource (Paint.NET)")
+        winreg.SetValueEx(prog_id, "", 0, winreg.REG_SZ, "ZST Editor Bridge (Paint.NET)")
     with winreg.CreateKey(
         winreg.HKEY_CURRENT_USER, PROG_ID_KEY + r"\shell\open\command"
     ) as command_key:

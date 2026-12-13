@@ -120,7 +120,9 @@ class Bc7AlphaTests(unittest.TestCase):
             original = root / "original.dds"
             edited = root / "edited.dds"
             original_header = make_bc7_dds(b"O" * 16)
-            edited_header = make_bc7_dds(b"E" * 16)
+            edited_header = bytearray(make_bc7_dds(b"E" * 16))
+            struct.pack_into("<I", edited_header, 144, 1)
+            edited_header = bytes(edited_header)
             original.write_bytes(original_header)
             edited.write_bytes(edited_header)
 
@@ -131,7 +133,7 @@ class Bc7AlphaTests(unittest.TestCase):
                 result = restore_original_bc7_alpha(original, edited)
 
             final = edited.read_bytes()
-            self.assertEqual(final[:148], edited_header[:148])
+            self.assertEqual(final[:148], original_header[:148])
             self.assertEqual(final[148:], b"N" * 16)
             self.assertEqual(state["profile"], "alpha_slow")
             self.assertEqual(state["rgba"][:4], bytes((200, 150, 100, 40)))
